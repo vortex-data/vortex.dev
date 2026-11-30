@@ -1,6 +1,6 @@
 // Lighthouse CI config for both sites. CI audits the pull request's Vercel
 // preview, where bench has its database, through scripts/preview-proxy.mjs
-// (see .github/workflows/lighthouse.yml):
+// (see .github/workflows/lighthouse-audit.yml):
 //
 //   BASE_URL          where the app answers: the proxy in CI, or a server
 //                     you started, such as `bun run start` with bench's
@@ -163,7 +163,7 @@ if (!profileSettings[profile]) {
 // mobile performance floor is 0.8, and each metric cap is about 1.3 to 2
 // times the worst value above. Accessibility and SEO were 1.00 in every run.
 //
-// Recalibrate from a baseline run (see "Baseline" in lighthouse.yml), and
+// Recalibrate from a baseline run (lighthouse-baseline.yml), and
 // don't relax a value to mask a regression without a separate PR.
 const policy = {
   desktop: {

@@ -1,0 +1,146 @@
+name: Lighthouse audit
+
+# The Lighthouse jobs, one per page and profile, for a commit's Vercel
+# preview. lighthouse.yml calls this on each pull request, and
+# lighthouse-baseline.yml on a manual run. bench renders from its database,
+# which only a deployment has, so the jobs audit the site and bench together
+# on the preview, instead of a local build.
+#
+# Each page gets its own job, all at the same time. They can't share a
+# runner: a second audit on the same CPU would skew Lighthouse's timings.
+# Each job keeps its reports' scores as an artifact named
+# `lighthouse-<page>-<profile>` for the caller to collect.
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: The commit whose preview to audit.
+        type: string
+        required: true
+      runs:
+        description: Lighthouse runs for each page and profile
+        type: number
+        default: 3
+      baseline:
+        description: Assert nothing, and keep every run's scores for the summary.
+        type: boolean
+        default: false
+    secrets:
+      bypass-secret:
+        description: The Vercel automation bypass secret.
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  PROXY: http://127.0.0.1:3201
+
+jobs:
+  lighthouse:
+    name: Lighthouse (${{ matrix.page }}, ${{ matrix.profile }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      deployments: read
+    strategy:
+      fail-fast: false
+      # The keys of `pages` and `policy` in lighthouserc.cjs;
+      # tests/unit/lighthouse-scores.test.ts keeps them equal.
+      matrix:
+        page: [home, blog, post, faq, bench, chart, methodology]
+        profile: [desktop, mobile]
+    steps:
+      # The commit Vercel built the preview from (a PR's head commit, not
+      # the merge commit a pull_request checkout defaults to): the config
+      # must describe the app it audits (a post only on main would be a 404).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      # The proxy and lighthouserc.cjs use only Node's built-in modules, so
+      # this job needs no `bun install`.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # zizmor's self-repository audit suggests a newer `$/` syntax. The `./`
+      # form loads the action from the workspace, which this job's first
+      # step checks out at the audited commit, the commit this workflow
+      # file comes from, and no earlier step writes to `.github/actions`.
+      - uses: ./.github/actions/preview-proxy  # zizmor: ignore[self-repository]
+        with:
+          sha: ${{ inputs.sha }}
+          bypass-secret: ${{ secrets.bypass-secret }}
+
+      # Request the page once, so no Lighthouse run measures a cold start.
+      # The chart job audits the first chart bench lists, and finds none on
+      # a database with no charts.
+      - name: Pick the page and warm it
+        id: page
+        env:
+          PAGE: ${{ matrix.page }}
+        run: |
+          path="$(node -p "require('./lighthouserc.cjs').pages['${PAGE}'] ?? ''")"
+          if [ "${PAGE}" = chart ]; then
+            slug="$(curl -sf "${PROXY}/bench/api/groups" \
+              | jq -r '[.groups[] | select(.charts | length > 0)][0].charts[0].slug // empty')"
+            if [ -z "${slug}" ]; then
+              echo "::notice::bench lists no charts, so there is no chart page to audit."
+              exit 0
+            fi
+            echo "chart=/chart/${slug}" >> "$GITHUB_OUTPUT"
+            path="/bench/chart/${slug}"
+          fi
+          if [ -z "${path}" ]; then
+            echo "::notice::There is no ${PAGE} page to audit."
+            exit 0
+          fi
+          echo "path=${path}" >> "$GITHUB_OUTPUT"
+          curl -s -o /dev/null -w "%{http_code} %{time_total}s ${path}\n" "${PROXY}${path}"
+
+      # The action runs Lighthouse against the page, asserts the thresholds
+      # and writes the reports to .lighthouseci/. They stay out of
+      # Lighthouse's public report storage, because the pages come from the
+      # protected preview. Threshold rationale lives in lighthouserc.cjs.
+      - name: Lighthouse CI
+        if: steps.page.outputs.path != ''
+        uses: treosh/lighthouse-ci-action@3e7e23fb74242897f95c0ba9cabad3d0227b9b18  # v12
+        env:
+          BASE_URL: ${{ env.PROXY }}
+          LHCI_PAGE: ${{ matrix.page }}
+          LHCI_PROFILE: ${{ matrix.profile }}
+          BENCH_CHART_PATH: ${{ steps.page.outputs.chart }}
+          LHCI_RUNS: ${{ inputs.runs }}
+          LHCI_BASELINE: ${{ inputs.baseline && '1' || '' }}
+        with:
+          configPath: ./lighthouserc.cjs
+          uploadArtifacts: false
+
+      # The full reports hold screenshots and page details of the protected
+      # preview, and anyone signed in to GitHub can download a public
+      # repository's artifacts, so they stay on the runner. This step checks
+      # that each report is an audit of the page on this job's profile, and
+      # keeps only its scores, metric values and the IDs of its failed
+      # audits, which it also prints. See scripts/lighthouse-scores.mjs.
+      - name: Check the reports and keep the scores
+        if: always() && steps.page.outputs.path != ''
+        env:
+          BASE_URL: ${{ env.PROXY }}
+          LHCI_PAGE: ${{ matrix.page }}
+          LHCI_PROFILE: ${{ matrix.profile }}
+          BENCH_CHART_PATH: ${{ steps.page.outputs.chart }}
+          LHCI_RUNS: ${{ inputs.runs }}
+        run: node scripts/lighthouse-scores.mjs keep "${RUNNER_TEMP}/lighthouse-scores"
+
+      # Uploaded when the assertions fail too.
+      - name: Upload the scores
+        if: always() && steps.page.outputs.path != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: lighthouse-${{ matrix.page }}-${{ matrix.profile }}
+          path: ${{ runner.temp }}/lighthouse-scores/
+          if-no-files-found: ignore
+          retention-days: 7

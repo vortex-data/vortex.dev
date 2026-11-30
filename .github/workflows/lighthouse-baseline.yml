@@ -1,0 +1,80 @@
+name: Lighthouse baseline
+
+# A baseline: a manual run on a branch with a Vercel preview, such as an
+# open PR's branch. It audits every page on both profiles with more runs,
+# asserts nothing, and posts no comment; the run's summary shows each
+# page's scores and metric values, to calibrate the floors in
+# lighthouserc.cjs. Run it with `gh workflow run lighthouse-baseline.yml
+# --ref <branch>`.
+#
+# This is its own workflow, apart from lighthouse.yml, so that no run of it
+# has a job named "Lighthouse and axe": a skipped job still reports a check
+# under its name, and a skipped required check passes, so a baseline run in
+# that workflow could stand in for the required check on the PR's commit.
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Lighthouse runs for each page and profile
+        type: number
+        default: 5
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lighthouse-baseline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lighthouse:
+    name: Lighthouse
+    # zizmor's self-repository audit suggests a newer `$/` syntax. The `./`
+    # form runs the workflow from this commit, the one this file comes from.
+    uses: ./.github/workflows/lighthouse-audit.yml  # zizmor: ignore[self-repository]
+    permissions:
+      contents: read
+      deployments: read
+    with:
+      sha: ${{ github.sha }}
+      runs: ${{ inputs.runs }}
+      baseline: true
+    secrets:
+      bypass-secret: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+
+  # The summary: the scores and metric values of every page on both
+  # profiles, across the runs.
+  baseline:
+    name: Lighthouse baseline
+    needs: [lighthouse]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/lighthouse-scores.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: lighthouse-*
+          path: reports
+
+      - name: Summarize the runs
+        run: |
+          shopt -s nullglob
+          reports=(reports/*/lhr-*.json)
+          if [ "${#reports[@]}" -eq 0 ]; then exit 0; fi
+          node scripts/lighthouse-scores.mjs summary "${reports[@]}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Require every audit to pass
+        env:
+          LIGHTHOUSE: ${{ needs.lighthouse.result }}
+        run: |
+          echo "Lighthouse: ${LIGHTHOUSE}"
+          [ "${LIGHTHOUSE}" = success ]
