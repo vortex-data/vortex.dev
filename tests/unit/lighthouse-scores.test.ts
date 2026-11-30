@@ -164,7 +164,10 @@ describe("the Lighthouse floors", () => {
     pages: Record<string, string | undefined>;
     policy: Policy;
   };
-  const workflow = readFileSync(".github/workflows/lighthouse.yml", "utf8");
+  const workflow = readFileSync(
+    ".github/workflows/lighthouse-audit.yml",
+    "utf8"
+  );
 
   it("give each page override a reason, and only known keys", () => {
     for (const [profile, { defaults, pages }] of Object.entries(
