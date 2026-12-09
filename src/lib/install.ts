@@ -26,7 +26,7 @@ export function installTabs(sparkVersion: string | null): InstallTab[] {
     {
       key: "cli",
       label: "CLI",
-      lines: [shell("uvx --from vortex-data vx --help")]
+      lines: [shell("uvx vortex-data --help")]
     },
     {
       key: "duckdb",

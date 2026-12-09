@@ -28,7 +28,7 @@ describe("installTabs", () => {
     assert.deepEqual(lines(spark), [
       ["", 'implementation("dev.vortex:vortex-spark_2.13:0.90.0:all")']
     ]);
-    assert.deepEqual(lines(cli), [["$", "uvx --from vortex-data vx --help"]]);
+    assert.deepEqual(lines(cli), [["$", "uvx vortex-data --help"]]);
   });
 
   it("offers no Spark tab when the version is unknown, so nothing copies a coordinate Gradle cannot resolve", () => {
@@ -59,7 +59,7 @@ describe("copyText", () => {
     assert.deepEqual(copied, {
       rust: "cargo add vortex",
       python: "uv add vortex-data",
-      cli: "uvx --from vortex-data vx --help",
+      cli: "uvx vortex-data --help",
       datafusion: "cargo add vortex-datafusion",
       duckdb:
         "INSTALL vortex; LOAD vortex; SELECT * FROM read_vortex('data.vortex');",
