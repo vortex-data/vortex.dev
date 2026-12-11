@@ -28,6 +28,13 @@ describe('GroupNav markup', () => {
     expect(html).toContain('>Polar Signals Profiling</button>');
   });
 
+  it('uses the compression and decompression label in the jump menu', () => {
+    const html = renderToStaticMarkup(
+      <GroupNav groups={[{ name: 'Compression Speed', slug: 'compression_time' }]} />,
+    );
+    expect(html).toContain('>compression &amp; decompression speed</button>');
+  });
+
   it('marks the whole menu as needing JavaScript, since neither its toggle nor its entries work without it', () => {
     const html = renderToStaticMarkup(<GroupNav groups={GROUPS} />);
     expect(html).toMatch(

@@ -7,8 +7,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { GroupSection } from '@/bench/components/GroupSection';
+import { groupAnchor } from '@/bench/lib/anchor';
 import type { FilterUniverse } from '@/bench/lib/chart-format';
 import type { Group } from '@/bench/lib/queries';
+import { groupKeyToSlug } from '@/bench/lib/slug';
 
 const UNIVERSE: FilterUniverse = {
   engines: ['datafusion', 'duckdb'],
@@ -72,6 +74,30 @@ describe('GroupSection', () => {
     // The disclosure is collapsed by default (no `open` attribute on the tag).
     expect(html).toContain('<details class="group-disclosure">');
     expect(html).toContain('>Random Access</span>');
+  });
+
+  it('changes the compression heading and link labels without changing its identifiers', () => {
+    const group: Group = {
+      name: 'Compression Speed',
+      slug: groupKeyToSlug({ k: 'CompressionTimeGroup' }),
+      charts: [],
+    };
+    const html = renderToStaticMarkup(
+      <GroupSection
+        group={group}
+        anchor={groupAnchor(group.name)}
+        startIndex={0}
+        universe={UNIVERSE}
+      />,
+    );
+    expect(html).toContain('>compression &amp; decompression speed</span>');
+    expect(html).toContain('aria-label="Link to compression &amp; decompression speed"');
+    expect(html).toContain(
+      'aria-label="View a detailed description of the compression &amp; decompression speed benchmark on GitHub"',
+    );
+    expect(html).toContain('data-group-name="Compression Speed"');
+    expect(html).toContain(`data-group-slug="${group.slug}"`);
+    expect(html).toContain('id="compression"');
   });
 
   // The page's h1 is the toolbar's "Benchmarks", and each score panel's title is an h3; the
