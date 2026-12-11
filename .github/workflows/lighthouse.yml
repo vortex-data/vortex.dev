@@ -1,27 +1,19 @@
 name: Lighthouse
 
 # Lighthouse and axe for both sites, on each pull request's Vercel preview.
-# bench renders from its database, which only a deployment has, so the jobs
-# audit the site and bench together there, instead of a local build.
+# The Lighthouse jobs come from lighthouse-audit.yml, one page and profile
+# each; axe runs in another job at the same time, on its own runner, since a
+# second browser on the same CPU would skew Lighthouse's timings. The
+# `report` job, the required check "Lighthouse and axe", collects their
+# results on every pull request.
 #
-# Each page gets its own Lighthouse job, and axe runs in another, all at the
-# same time. They can't share a runner: a second audit or browser on the same
-# CPU would skew Lighthouse's timings. The `report` job, the required check
-# "Lighthouse and axe", collects their results.
+# A baseline (every page on both profiles with more runs, no assertions) is
+# lighthouse-baseline.yml, a manual run on a branch with a preview. It is a
+# separate workflow so that no run of it has a job named "Lighthouse and
+# axe": a skipped job still reports a check under its name, and a skipped
+# required check passes.
 on:
   pull_request:
-  # Baseline: a manual run on a branch with a Vercel preview, such as an open
-  # PR's branch. It audits every page on both profiles with more runs, asserts
-  # nothing, and posts no comment; the run's summary shows each page's
-  # scores and metric values, to calibrate the floors in lighthouserc.cjs.
-  # Its check is named "Lighthouse baseline", so it never stands in for the
-  # required "Lighthouse and axe".
-  workflow_dispatch:
-    inputs:
-      runs:
-        description: Lighthouse runs for each page and profile
-        type: number
-        default: 5
 
 permissions:
   contents: read
@@ -37,117 +29,21 @@ env:
 
 jobs:
   lighthouse:
-    name: Lighthouse (${{ matrix.page }}, ${{ matrix.profile }})
+    name: Lighthouse
     # Fork PRs and Dependabot's PRs get no secrets, so they can't reach the
-    # protected preview. The jobs are skipped for them, which counts as
-    # passing for the required check.
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    # protected preview. The audits are skipped for them, and the `report`
+    # job below passes a PR whose audits were all skipped for that reason.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    # zizmor's self-repository audit suggests a newer `$/` syntax. The `./`
+    # form runs the workflow from this commit, the one this file comes from.
+    uses: ./.github/workflows/lighthouse-audit.yml  # zizmor: ignore[self-repository]
     permissions:
       contents: read
       deployments: read
-    strategy:
-      fail-fast: false
-      # The keys of `pages` and `policy` in lighthouserc.cjs;
-      # tests/unit/lighthouse-scores.test.ts keeps them equal.
-      matrix:
-        page: [home, blog, post, faq, bench, chart, methodology]
-        profile: [desktop, mobile]
-    steps:
-      # The PR's head commit, which Vercel built the preview from, not the
-      # merge commit a pull_request checkout defaults to: the config must
-      # describe the app it audits (a post only on main would be a 404). A
-      # baseline audits the branch's head commit.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-
-      # The proxy and lighthouserc.cjs use only Node's built-in modules, so
-      # this job needs no `bun install`.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
-        with:
-          node-version-file: .nvmrc
-
-      # zizmor's self-repository audit suggests a newer `$/` syntax. The `./`
-      # form loads the action from the workspace, which this job's first
-      # step checks out at the PR's head commit, the commit this workflow
-      # file comes from, and no earlier step writes to `.github/actions`.
-      - uses: ./.github/actions/preview-proxy  # zizmor: ignore[self-repository]
-        with:
-          sha: ${{ github.event.pull_request.head.sha || github.sha }}
-          bypass-secret: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-
-      # Request the page once, so no Lighthouse run measures a cold start.
-      # The chart job audits the first chart bench lists, and finds none on
-      # a database with no charts.
-      - name: Pick the page and warm it
-        id: page
-        env:
-          PAGE: ${{ matrix.page }}
-        run: |
-          path="$(node -p "require('./lighthouserc.cjs').pages['${PAGE}'] ?? ''")"
-          if [ "${PAGE}" = chart ]; then
-            slug="$(curl -sf "${PROXY}/bench/api/groups" \
-              | jq -r '[.groups[] | select(.charts | length > 0)][0].charts[0].slug // empty')"
-            if [ -z "${slug}" ]; then
-              echo "::notice::bench lists no charts, so there is no chart page to audit."
-              exit 0
-            fi
-            echo "chart=/chart/${slug}" >> "$GITHUB_OUTPUT"
-            path="/bench/chart/${slug}"
-          fi
-          if [ -z "${path}" ]; then
-            echo "::notice::There is no ${PAGE} page to audit."
-            exit 0
-          fi
-          echo "path=${path}" >> "$GITHUB_OUTPUT"
-          curl -s -o /dev/null -w "%{http_code} %{time_total}s ${path}\n" "${PROXY}${path}"
-
-      # The action runs Lighthouse against the page, asserts the thresholds
-      # and writes the reports to .lighthouseci/. They stay out of
-      # Lighthouse's public report storage, because the pages come from the
-      # protected preview. Threshold rationale lives in lighthouserc.cjs.
-      - name: Lighthouse CI
-        if: steps.page.outputs.path != ''
-        uses: treosh/lighthouse-ci-action@3e7e23fb74242897f95c0ba9cabad3d0227b9b18  # v12
-        env:
-          BASE_URL: ${{ env.PROXY }}
-          LHCI_PAGE: ${{ matrix.page }}
-          LHCI_PROFILE: ${{ matrix.profile }}
-          BENCH_CHART_PATH: ${{ steps.page.outputs.chart }}
-          LHCI_RUNS: ${{ inputs.runs || 3 }}
-          LHCI_BASELINE: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
-        with:
-          configPath: ./lighthouserc.cjs
-          uploadArtifacts: false
-
-      # The full reports hold screenshots and page details of the protected
-      # preview, and anyone signed in to GitHub can download a public
-      # repository's artifacts, so they stay on the runner. This step checks
-      # that each report is an audit of the page on this job's profile, and
-      # keeps only its scores, metric values and the IDs of its failed
-      # audits, which it also prints. See scripts/lighthouse-scores.mjs.
-      - name: Check the reports and keep the scores
-        if: always() && steps.page.outputs.path != ''
-        env:
-          BASE_URL: ${{ env.PROXY }}
-          LHCI_PAGE: ${{ matrix.page }}
-          LHCI_PROFILE: ${{ matrix.profile }}
-          BENCH_CHART_PATH: ${{ steps.page.outputs.chart }}
-          LHCI_RUNS: ${{ inputs.runs || 3 }}
-        run: node scripts/lighthouse-scores.mjs keep "${RUNNER_TEMP}/lighthouse-scores"
-
-      # Uploaded when the assertions fail too.
-      - name: Upload the scores
-        if: always() && steps.page.outputs.path != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: lighthouse-${{ matrix.page }}-${{ matrix.profile }}
-          path: ${{ runner.temp }}/lighthouse-scores/
-          if-no-files-found: ignore
-          retention-days: 7
+    with:
+      sha: ${{ github.event.pull_request.head.sha }}
+    secrets:
+      bypass-secret: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
 
   axe:
     name: axe
@@ -259,13 +155,22 @@ jobs:
           path: test-results/
           retention-days: 7
 
-  # The required check. It runs when a job above fails, so the comment still
-  # shows which page regressed, and it fails unless every job above passed.
-  # It is skipped with them for fork and Dependabot PRs.
+  # The required check "Lighthouse and axe". It runs on every pull request,
+  # including one where the jobs above were skipped (a fork's or
+  # Dependabot's), and when one of them failed, so the comment still shows
+  # which page regressed. It passes when every job above passed, or when
+  # all of them were skipped because the PR gets no secrets; it fails
+  # otherwise.
+  #
+  # The name is a literal, and must stay one: GitHub evaluates a job's `name`
+  # only when the job runs, so a skipped job with an expression for a name
+  # reports its check under the unevaluated text, and a ruleset that waits
+  # for this job's name then waits forever. tests/unit/required-checks.test.ts
+  # checks that every required check is a literal job name.
   report:
-    name: ${{ github.event_name == 'workflow_dispatch' && 'Lighthouse baseline' || 'Lighthouse and axe' }}
+    name: Lighthouse and axe
     needs: [lighthouse, axe]
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -274,14 +179,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
           sparse-checkout: |
             scripts/lighthouse-comment.sh
             scripts/lighthouse-scores.mjs
           sparse-checkout-cone-mode: false
 
+      # Only a run of the Lighthouse jobs leaves reports to collect.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        if: needs.lighthouse.result != 'skipped'
         with:
           pattern: lighthouse-*
           path: reports
@@ -299,7 +206,6 @@ jobs:
       # steps are non-fatal.
       - name: Format PR comment
         id: lh-comment
-        if: github.event_name == 'pull_request'
         continue-on-error: true
         run: |
           shopt -s nullglob
@@ -319,12 +225,19 @@ jobs:
           header: lighthouse
           message: ${{ steps.lh-comment.outputs.body }}
 
-      # A baseline skips axe.
+      # Fork PRs and Dependabot's PRs get no secrets, so they can't reach the
+      # protected preview; the jobs above are skipped for them, and that is
+      # a pass. Any other skip, or a failure, fails the check.
       - name: Require every job to pass
         env:
           LIGHTHOUSE: ${{ needs.lighthouse.result }}
           AXE: ${{ needs.axe.result }}
-          BASELINE: ${{ github.event_name == 'workflow_dispatch' }}
+          NO_SECRETS: ${{ github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]' }}
         run: |
           echo "Lighthouse: ${LIGHTHOUSE}, axe: ${AXE}"
-          [ "${LIGHTHOUSE}" = success ] && { [ "${AXE}" = success ] || [ "${BASELINE}" = true ]; }
+          if [ "${NO_SECRETS}" = true ]; then
+            echo "This PR gets no secrets, so the audits were skipped."
+            [ "${LIGHTHOUSE}" = skipped ] && [ "${AXE}" = skipped ]
+          else
+            [ "${LIGHTHOUSE}" = success ] && [ "${AXE}" = success ]
+          fi
