@@ -4,13 +4,14 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { groupLabel } from '@/bench/components/group-label';
 import { ListIcon } from '@/bench/components/icons';
 
 import { openAndScrollTo, syncOpenFragment } from '@/bench/lib/open-groups';
 import { returnFocusToTrigger } from '@/bench/lib/panel-focus';
 
 /**
- * A group entry for the jump menu: its display name and the `data-group-slug`
+ * A group entry for the jump menu: its benchmark name and the `data-group-slug`
  * carried by its landing-page `<section>` (see [`GroupSection`]).
  */
 export interface GroupNavItem {
@@ -141,7 +142,7 @@ export function GroupNav({ groups }: { groups: GroupNavItem[] }) {
                   setOpen(false);
                 }}
               >
-                {group.name}
+                {groupLabel(group.name)}
               </button>
             </li>
           ))}

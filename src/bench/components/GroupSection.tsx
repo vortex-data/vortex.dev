@@ -6,6 +6,7 @@ import { Fragment } from 'react';
 import { GroupBody } from '@/bench/components/GroupBody';
 import { GroupDocsLink } from '@/bench/components/GroupDocsLink';
 import { GroupPermalink } from '@/bench/components/GroupPermalink';
+import { groupLabel } from '@/bench/components/group-label';
 import { InfoIcon } from '@/bench/components/icons';
 import { SummaryCard } from '@/bench/components/SummaryCard';
 import { groupDocUrl } from '@/bench/lib/benchmark-docs';
@@ -74,6 +75,7 @@ export function GroupSection({
   universe: FilterUniverse;
   initialFilter?: GroupFilterChoices;
 }) {
+  const label = groupLabel(group.name);
   const chartCount = group.charts.length;
   // The info blurb's long form: the benchmark's explainer doc in the monorepo,
   // selected by the dataset name inside the group's slug (`null` if the slug
@@ -94,7 +96,7 @@ export function GroupSection({
           <span className="group-summary-row">
             {/* biome-ignore lint/a11y/useSemanticElements: an <h2> cannot sit in this <span> row, and as the row it would name the count and the headline too; the role puts the group between the page's h1 and the score panels' h3s. */}
             <span className="group-name" role="heading" aria-level={2}>
-              {group.name}
+              {label}
             </span>
             {group.description !== undefined && (
               <span
@@ -108,11 +110,11 @@ export function GroupSection({
                 <InfoIcon />
               </span>
             )}
-            {docUrl !== null && <GroupDocsLink href={docUrl} groupName={group.name} />}
+            {docUrl !== null && <GroupDocsLink href={docUrl} groupName={label} />}
             <span className="group-count">
               {chartCount} chart{chartCount !== 1 ? 's' : ''}
             </span>
-            <GroupPermalink anchor={anchor} groupName={group.name} groupSlug={group.slug} />
+            <GroupPermalink anchor={anchor} groupName={label} groupSlug={group.slug} />
             {headline !== null && (
               <span className="group-headline">
                 {headline.parts.map((part, i) => (
