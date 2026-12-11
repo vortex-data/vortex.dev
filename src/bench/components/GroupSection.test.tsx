@@ -90,10 +90,10 @@ describe('GroupSection', () => {
         universe={UNIVERSE}
       />,
     );
-    expect(html).toContain('>compression &amp; decompression speed</span>');
-    expect(html).toContain('aria-label="Link to compression &amp; decompression speed"');
+    expect(html).toContain('>Compression &amp; Decompression</span>');
+    expect(html).toContain('aria-label="Link to Compression &amp; Decompression"');
     expect(html).toContain(
-      'aria-label="View a detailed description of the compression &amp; decompression speed benchmark on GitHub"',
+      'aria-label="View a detailed description of the Compression &amp; Decompression benchmark on GitHub"',
     );
     expect(html).toContain('data-group-name="Compression Speed"');
     expect(html).toContain(`data-group-slug="${group.slug}"`);

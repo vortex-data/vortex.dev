@@ -32,7 +32,7 @@ describe('GroupNav markup', () => {
     const html = renderToStaticMarkup(
       <GroupNav groups={[{ name: 'Compression Speed', slug: 'compression_time' }]} />,
     );
-    expect(html).toContain('>compression &amp; decompression speed</button>');
+    expect(html).toContain('>Compression &amp; Decompression</button>');
   });
 
   it('marks the whole menu as needing JavaScript, since neither its toggle nor its entries work without it', () => {
